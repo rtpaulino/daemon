@@ -1,0 +1,60 @@
+#!/bin/bash
+# Enables XFCE presentation mode while the microphone is in active use,
+# preventing screen lock during calls. Requires 4 consecutive checks (60s)
+# in the same state before flipping, to avoid false transitions.
+
+INTERVAL=15
+THRESHOLD=4
+
+# User systemd services don't inherit the session D-Bus address; use the
+# well-known socket that systemd creates for the user.
+export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
+
+XFCONF_PROP=/xfce4-power-manager/presentation-mode
+
+log() { echo "$*" >&2; }
+notify() { notify-send -i preferences-desktop-screensaver -a "Mic Guard" "$@" 2>/dev/null || true; }
+
+is_mic_active() {
+    # Source-outputs exist only when an application is actively recording.
+    # Empty output means nothing is capturing audio.
+    pactl list short source-outputs 2>/dev/null | grep -q .
+}
+
+xfpm_set() {
+    xfconf-query -c xfce4-power-manager -p "$XFCONF_PROP" \
+        --create -t bool -s "$1" 2>/dev/null
+}
+
+xfpm_get() {
+    xfconf-query -c xfce4-power-manager -p "$XFCONF_PROP" 2>/dev/null \
+        || echo false
+}
+
+consecutive_active=0
+consecutive_inactive=0
+presentation_on=$(xfpm_get)
+
+log "Started. Presentation mode is currently: $presentation_on"
+
+while true; do
+    if is_mic_active; then
+        consecutive_active=$(( consecutive_active + 1 ))
+        consecutive_inactive=0
+    else
+        consecutive_inactive=$(( consecutive_inactive + 1 ))
+        consecutive_active=0
+    fi
+
+    if (( consecutive_active >= THRESHOLD )) && [[ "$presentation_on" != true ]]; then
+        log "Mic active for ${THRESHOLD} checks — enabling presentation mode"
+        xfpm_set true && presentation_on=true
+        notify "Presentation mode enabled" "Screen lock suspended while mic is in use"
+    elif (( consecutive_inactive >= THRESHOLD )) && [[ "$presentation_on" != false ]]; then
+        log "Mic idle for ${THRESHOLD} checks — disabling presentation mode"
+        xfpm_set false && presentation_on=false
+        notify "Presentation mode disabled" "Screen lock resumed"
+    fi
+
+    sleep "$INTERVAL"
+done

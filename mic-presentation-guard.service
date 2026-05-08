@@ -1,0 +1,15 @@
+[Unit]
+Description=Enable XFCE presentation mode while microphone is in use
+Documentation=https://docs.xfce.org/xfce/xfce4-power-manager/start
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/mic-presentation-guard
+Restart=on-failure
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
